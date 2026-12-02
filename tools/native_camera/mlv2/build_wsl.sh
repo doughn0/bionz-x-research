@@ -1,11 +1,16 @@
 #!/bin/bash
 # Build Mod Loader v2. RX100M7 uses its released Phase B core.
-# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|rx100m7] [--phase-b-archive FILE]
+# Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|rx100m7|a6000] [--phase-b-archive FILE]
+#   a6000 is an unverified placeholder scaffold (see the a6000 port plan): it compiles only with
+#   MLV2_ALLOW_UNVERIFIED_TARGET defined, which this script does NOT do by default, so a normal
+#   `--target a6000` build fails fast at mlv2.h's/mlv2_guard.c's #error until real hook addresses
+#   and the tab-vs-page UI model are decided.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 usage() {
-    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|rx100m7]"
+    echo "Usage: build_wsl.sh NEW_OUTPUT_DIR [--target ilce_6400|ilce_6400a|a6100|a7c|ilce_7m3|rx100m7|a6000]"
     echo "  rx100m7 selects DSC-RX100M7 1.00 (29110_03.2021050601) and requires --phase-b-archive FILE."
+    echo "  a6000 is an unverified placeholder scaffold; see tools/native_camera/mlv2/mlv2.h."
 }
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
 if [[ $# -eq 0 ]]; then usage >&2; exit 2; fi
@@ -80,6 +85,16 @@ elif [[ "$TARGET" == "ilce_6400" ]]; then
     sed -e 's/0x05662800/0x05663800/' -e 's/0x05663000/0x05664000/' "$D/shim.ld" > "$OUT/shim-reloc.ld"
     RELOC_SHIM=0x05663800u
     RELOC_VIEW=0x155f6000u
+elif [[ "$TARGET" == "a6000" ]]; then
+    # Unverified placeholder (see mlv2.h/mlv2_guard.c): the real shim-cave address isn't known
+    # yet, so there is no real shim.ld substitution to make. This branch only exists so the CLI
+    # option routes to the right -D define; the build fails at the #error in mlv2.h/mlv2_guard.c
+    # unless MLV2_ALLOW_UNVERIFIED_TARGET is also defined (not done here).
+    target_defs=(-DMLV2_TARGET_ILCE6000=1)
+    SHIM_LD="$D/shim.ld"
+    cp "$D/shim.ld" "$OUT/shim-reloc.ld"
+    RELOC_SHIM=0x0u
+    RELOC_VIEW=0x0u
 else
     echo "Unsupported target: $TARGET" >&2
     exit 2

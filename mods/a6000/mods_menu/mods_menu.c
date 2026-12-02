@@ -74,6 +74,17 @@ __attribute__((used)) const struct mm_props mm_pb_props = { mm_pb_list, 4 };
 __attribute__((used)) const struct mm_props mm_look_opts[5] = {
     { mm_opt_off, 5 }, { mm_opt_logc3, 5 }, { mm_opt_slog2, 5 }, { mm_opt_bw, 5 }, { mm_opt_chrome, 5 } };
 
+/* ---- Applications tab row injection ----
+ * The Applications tab's top-level page ("Application List" / "Introduction") is built 11
+ * separate times by viewUnified2.so's own static initializer (_INIT_70), at 11 fixed, file-
+ * intrinsic .bss offsets -- not shared, not runtime-allocated. mm_install.py patches all 11
+ * once, at install time, exactly like Setup page 6's page_kids/page_cnt: no runtime hook, no
+ * scan. The page's own PerfFix/Look/PhotonBin rows (same row nodes already on Setup page 6,
+ * reused here as a second parent) replace "Introduction"; "Application List" stays, relabelled
+ * "Android Apps" (its own stock resid, patched directly -- confirmed used by no other property
+ * list in CautionConfig.so). No separate "Mods" row or submenu: mm_install.py builds the page
+ * kids[] directly from PerfFix/Look/PhotonBin's existing row nodes. */
+
 struct mm_state {
     uint32_t magic;
     uint32_t version;

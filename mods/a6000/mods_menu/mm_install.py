@@ -24,7 +24,15 @@ Regions (each checked against expected original bytes, read back, rolled back on
   vt_*        viewUnified2 CmnViewProcessDataMgr vtable slots +0xC,+0x20,+0x24,+0x30,+0x38
   page_kids   page node +4 -> new kids array     (written before page_cnt)
   page_cnt    page node +8 -> n+2
+  appN_kids   Applications tab, page instance N (of 11, N=0..10) +4 -> new kids[4]
+  appN_cnt    Applications tab, page instance N +8 -> 4
 Default page: tree 29 Setup page 6 (viewUnified2 +0x4c63b0).
+Applications tab: the "Application List / Introduction" page is built 11 separate times by
+viewUnified2.so's own static initializer, each at a fixed .bss offset (APP_PAGE_PAIRS); all 11 are
+patched unconditionally, in the same install, to become "Android Apps" (Application List,
+relabelled) / PerfFix / Look / PhotonBin 6MP -- "Introduction" is dropped, and PerfFix/Look/
+PhotonBin are the exact same row nodes already on Setup page 6, reused here as flat rows. One-time,
+install-time data patch, no runtime hook.
 """
 import hashlib, os, re, struct, subprocess, sys, tempfile
 
@@ -54,10 +62,48 @@ CC_NODE_VPTR = 0x18f2d8               # _ZTV18CmnViewSettingNode + 8
 CC_PROPS_ON, CC_PROPS_OFF = 0x1bc9ac, 0x1c755c   # stock Demo Mode On/Off props objects (0xF/0x10 = 0 / 1)
 DEFAULT_PAGE = 0x4c63b0               # tree 29 Setup page 6
 PK_OFF = 0x204                        # page kids array offset inside the nodes block
-TEXTS = {0x04f290: "PerfFix", 0x04f18c: "Look", 0x04f20b: "LogC3", 0x04f6d9: "Classic Chrome", 0x04f5b2: "PhotonBin 6MP"}   # unreferenced "Silent Shutter Mode" / "Silent Control Dial" / "Silent Multi Controller"
+TEXTS = {0x04f290: "PerfFix", 0x04f18c: "Look", 0x04f20b: "LogC3", 0x04f6d9: "Classic Chrome", 0x04f5b2: "PhotonBin 6MP",
+         0x04f34a: "Android Apps"}   # unreferenced "Silent Shutter Mode" / "Silent Control Dial" / "Silent Multi Controller" /
+                                     # "Picture Profile" / "Dual Video REC"; 0x04f34a is stock "Application List" itself
+                                     # (confirmed used by no other property list in CautionConfig.so)
 LV_OFF = 1
 PB_STATE_OFF, PB_MAGIC = 0x9d00, 0x36424850  # libmprdummy rw page: PhotonBin state (../photon_bin_6mp/pb_install.py)
 NOPT = 5                               # Look options: Off, LogC3, S-Log2, Black & White, Classic Chrome
+
+# string_english.uxc's own offset table (2026-12-02): direct-indexed, not searched/hashed --
+# confirmed empirically across all 5,958 entries, zero exceptions: table[i] (a u16 at
+# UXC_TABLE_OFF + i*2, 0xffff = unused) holds (byte_offset_from_data_base >> 2) of a record
+# `[u32 id = 0x1e000000 | (0x4e000 + i)][utf-8 text]\0`. This redirection IS live/honored by the
+# running resolver -- confirmed by repointing an already-in-use TEXTS resid's table slot at a brand
+# new record in the file's own trailing page-padding (real content ends at UXC_FREE_OFF, zero-filled
+# out to the next 4 KiB page boundary; no CRC/signature on this container) and watching its on-screen
+# label change live, no reboot. This means a TEXTS entry's new string is no longer bounded by the
+# original string's byte length -- redirect its slot to new free-space text instead of overwriting
+# in place. **Confirmed NOT to work**: claiming one of the table's 1,598 slots that reads 0xffff at
+# boot (i.e. a resid nothing in the static menu tree ever referenced) -- populating it live with a
+# real offset afterward still doesn't make it resolvable. Something (most likely a validity cache
+# or index built once at ResourceManager open time, separate from this offset table) gates on
+# whether a resid was ever touched during the original static construction, not on the table's live
+# content. Net effect: arbitrary-*length* text is solved for the existing TEXTS resid pool; brand
+# new, never-referenced resids are not achievable without a reboot (would need the uxc file patched
+# on disk before process start, which needs remounting the read-only /usr partition -- not attempted).
+UXC_TABLE_OFF = 0x10
+UXC_DATA_BASE_OFF = 0x2e9c
+UXC_FREE_OFF = 219996                  # string_english.uxc's real file size; free until the next page
+# cmnViewSettingPropertiesApplicationListRoot / cmnViewSettingPropertiesIntroductionRoot, CautionConfig.so-relative.
+APP_LIST_PROPS_OFF, APP_INTRO_PROPS_OFF = 0x1c34c4, 0x1bcf1c
+
+# Applications tab: viewUnified2.so's static initializer (_INIT_70) builds the "Application List /
+# Introduction" page 11 separate times, each at its own fixed .bss offset (container_off), each
+# pointing its kids[2] at its own fixed GOT-pair slot (got_off, R_ARM_GLOB_DAT-relocated to the two
+# canonical cmnViewSettingNodeRootApplicationList/RootIntroduction objects). Found empirically via
+# a Unicorn trace of _INIT_70 cross-referenced against the 11 known GOT-pair addresses.
+APP_PAGE_PAIRS = [
+    (0x4c5938, 0x4a4dbc), (0x4c67c8, 0x4a3f94), (0x4c2fa4, 0x4a3674),
+    (0x4c4fac, 0x4a50ec), (0x4c31d4, 0x4a51f0), (0x4c4530, 0x4a43c4),
+    (0x4c30e4, 0x4a53cc), (0x4c3044, 0x4a3b4c), (0x4c3214, 0x4a3620),
+    (0x4c4580, 0x4a308c), (0x4c4558, 0x4a4620),
+]
 
 
 def tables_blob():
@@ -153,9 +199,11 @@ class G:
         out, rc = s._adb(["pull", src[len("/android"):], dst]) if s.adb else s._c(["pull", src, dst])
         if rc: die("pull failed: " + out)
     def read(s, pid, addr, n, tmp):
-        """n bytes of im.elf memory at a 4-aligned address."""
+        """n bytes of im.elf memory at a 4-aligned address. A single /proc/pid/mem dd occasionally
+        runs far slower than usual in the emulator for reasons that didn't reproduce consistently
+        enough to root-cause, so this gets a generous timeout rather than the default."""
         assert addr % 4 == 0 and n % 4 == 0
-        s.run("mkdir -p %s; dd if=/proc/%d/mem of=%s/rd.bin bs=4 skip=%d count=%d 2>/dev/null" % (GD, pid, GD, addr // 4, n // 4))
+        s.run("mkdir -p %s; dd if=/proc/%d/mem of=%s/rd.bin bs=4 skip=%d count=%d 2>/dev/null" % (GD, pid, GD, addr // 4, n // 4), timeout=180)
         s.pull(GD + "/rd.bin", tmp + "/rd.bin")
         d = open(tmp + "/rd.bin", "rb").read()
         if len(d) != n: die("short read at %#x" % addr)
@@ -211,6 +259,22 @@ def node(vptr, kids, count, props):
     return struct.pack("<10I", vptr, kids, count, props, 0, 0, 0, 0, 0, 0)
 
 
+def pack_blob(regs, which):
+    """Concatenate every region's orig (which=2) or new (which=3) bytes into one blob, each
+    region 4-byte aligned (a superset of every region's own blocksize, 1 or 4) so a single dd
+    with that region's own bs= can skip straight to it. Pushing this one blob instead of one
+    file per region cuts an install's host-to-guest round trips from ~2 per region to 2 total --
+    the emulator's shell-socket chardev wedges (stays stuck until a full restart) under the
+    connection count dozens of individual pushes rack up."""
+    buf = bytearray()
+    offs = {}
+    for n, a, o, new, b in regs:
+        while len(buf) % 4: buf.append(0)
+        offs[n] = len(buf)
+        buf += o if which == 2 else new
+    return bytes(buf), offs
+
+
 def probe(g, lay, page, tmp):
     """Read-only checks of the live page and the stock props objects."""
     pn = g.read(lay["pid"], lay["vu"] + page, 0x28, tmp)
@@ -227,7 +291,35 @@ def probe(g, lay, page, tmp):
     return info, kids, cnt, entries
 
 
-def regions(lay, code, sym, page, kids, cnt, entries, pf_state, pf_live):
+def probe_apps(g, lay, tmp):
+    """Applications tab: for each of the 11 static page instances, read its (always-unmodified)
+    GOT-pair contents -- the canonical ApplicationList/Introduction node addresses -- live. This is
+    all regions() needs; it does not require the container itself to currently be in any particular
+    state (gen()'s own precheck handles stock-vs-already-installed-vs-foreign detection). One read
+    per page (not batched): reading all 11 in one combined command was occasionally very slow in
+    the guest for reasons that didn't reproduce consistently enough to root-cause, so this takes
+    the small, individually-fast reads over the batched one.
+
+    Validated by dereferencing one level further and checking each node's own `props` field
+    against the two canonical properties objects -- NOT by address range. One of the 11 pairs
+    legitimately resolves to node objects outside CautionConfig.so's mapped range (confirmed: its
+    nodes' props still match exactly), so an address-range sanity check incorrectly flags it."""
+    app_list_props, intro_props = lay["cc"] + APP_LIST_PROPS_OFF, lay["cc"] + APP_INTRO_PROPS_OFF
+    out = []
+    for cont_off, got_off in APP_PAGE_PAIRS:
+        cont, got = lay["vu"] + cont_off, lay["vu"] + got_off
+        applist, intro = struct.unpack("<2I", g.read(lay["pid"], got, 8, tmp))
+        p0 = struct.unpack("<I", g.read(lay["pid"], applist + 12, 4, tmp))[0]
+        p1 = struct.unpack("<I", g.read(lay["pid"], intro + 12, 4, tmp))[0]
+        if not (p0 == app_list_props and p1 == intro_props):
+            print("MM: app page %#x nodes' props look wrong (applist props=%#x intro props=%#x) -- skipping it"
+                  % (cont_off, p0, p1))
+            continue
+        out.append((cont, got, applist, intro))
+    return out
+
+
+def regions(lay, code, sym, page, kids, cnt, entries, pf_state, pf_live, app_pages):
     regs = []
     if pf_state:
         regs.append(("pf_enabled", pf_state, struct.pack("<I", pf_live[0]), struct.pack("<I", 0), 4))
@@ -256,6 +348,15 @@ def regions(lay, code, sym, page, kids, cnt, entries, pf_state, pf_live):
         node(vptr, kC, 2, sym["mm_pb_props"]) + node(vptr, 0, 0, ON) + node(vptr, 0, 0, OFF) + \
         struct.pack("<2I", onA, offA) + struct.pack("<%dI" % NOPT, *opts) + struct.pack("<2I", onC, offC) + \
         struct.pack("<%dI" % (cnt + 3), *entries, rA, rB, rC)
+    # Applications tab: PerfFix/Look/PhotonBin's own row nodes (already on Setup page 6) become
+    # flat rows here too -- the same row object as a child of two different parent pages at once --
+    # replacing "Introduction" ("Application List", relabelled "Android Apps" above, stays). One
+    # kids[4] array per static page instance: [applist, rA, rB, rC].
+    app_entries = []
+    for cont, got, applist, intro in app_pages:
+        koff = len(blob)
+        blob += struct.pack("<4I", applist, rA, rB, rC)
+        app_entries.append((cont, got, koff))
     blob += bytes((-len(blob)) % 16)
     if NODES_OFF + len(blob) > 0x10e3000: die("nodes do not fit the .bss tail")
     regs.append(("nodes", nb, bytes(len(blob)), blob, 4))
@@ -267,6 +368,9 @@ def regions(lay, code, sym, page, kids, cnt, entries, pf_state, pf_live):
     pa = lay["vu"] + page
     regs.append(("page_kids", pa + 4, struct.pack("<I", kids), struct.pack("<I", pk), 4))
     regs.append(("page_cnt", pa + 8, struct.pack("<I", cnt), struct.pack("<I", cnt + 3), 4))
+    for i, (cont, got, koff) in enumerate(app_entries):
+        regs.append(("app%d_kids" % i, cont + 4, struct.pack("<I", got), struct.pack("<I", nb + koff), 4))
+        regs.append(("app%d_cnt" % i, cont + 8, struct.pack("<I", 2), struct.pack("<I", 4), 4))
     return regs
 
 
@@ -278,8 +382,14 @@ w(){ dd if=$1 of=/proc/$P/mem bs=$3 seek=$2 count=$4 2>/dev/null; }
 """
 
 
-def gen(lay, regs, mode):
+def gen(lay, regs, mode, o_offs, n_offs):
     L = [HEAD % dict(pid=lay["pid"], gd=GD)]
+    # Materialize every region's o_NAME/n_NAME file locally (guest-side dd, no network) from the
+    # two combined blobs pushed by push_blobs -- everything below this still reads/writes
+    # $D/o_NAME and $D/n_NAME exactly as when those were pushed individually.
+    for n, a, o, new, b in regs:
+        L.append("dd if=%s/o_all.bin bs=%d skip=%d count=%d 2>/dev/null > %s/o_%s" % (GD, b, o_offs[n] // b, len(o) // b, GD, n))
+        L.append("dd if=%s/n_all.bin bs=%d skip=%d count=%d 2>/dev/null > %s/n_%s" % (GD, b, n_offs[n] // b, len(new) // b, GD, n))
     if mode == "install":
         L.append("rollback(){")
         for n, a, o, new, b in reversed(regs):
@@ -295,7 +405,11 @@ def gen(lay, regs, mode):
     else:
         regs = [r for r in regs if r[0] != "pf_enabled"]
         by = {r[0]: r for r in regs}
-        order = [by["page_cnt"], by["page_kids"]] + [r for r in regs if r[0].startswith("vt_")] + \
+        n_app = sum(1 for r in regs if r[0].startswith("app") and r[0].endswith("_cnt"))
+        app_order = []
+        for i in range(n_app):
+            app_order += [by["app%d_cnt" % i], by["app%d_kids" % i]]
+        order = [by["page_cnt"], by["page_kids"]] + app_order + [r for r in regs if r[0].startswith("vt_")] + \
                 [r for r in regs if r[0].startswith("str_")] + [by["state"]]
         for n, a, o, new, b in order:
             L.append('h=$(m %d %d %d); if [ "$h" = %s ]; then echo "MM: %s already stock"; '
@@ -342,6 +456,7 @@ def main():
         info, kids, cnt, entries = probe(g, lay, page, tmp)
         print("page:", info)
         if cmd == "probe": return
+    app_pages = probe_apps(g, lay, tmp)
     pf, pf_live = 0, None
     if link:
         pf = lay["obj"] + PF_STATE_OFF
@@ -374,6 +489,8 @@ def main():
             lk[0] == LOOK_MAGIC, names.get(lk[1], lk[1]), lk[2], lk[3], lk[118], lk[119], lk[120],
             sg(lk[100:109]), sg(lk[109:118]), list(lk[4:8])))
         print("page linked:", ours, "count(live)=%d" % (cnt + (3 if ours else 0)))
+        app_linked = sum(struct.unpack("<I", g.read(lay["pid"], cont + 8, 4, tmp))[0] == 3 for cont, _, _, _ in app_pages)
+        print("Applications tab: %d/%d pages linked" % (app_linked, len(app_pages)))
         pb = struct.unpack("<16I", g.read(lay["pid"], lay["mpd"] + PB_STATE_OFF, 64, tmp))
         print("PhotonBin: installed=%s enabled=%d kernel=%d calls=%d binned=%d skipped=%d last_skip=%d last_in=%dx%d last_out_bytes=%d" % (
             pb[0] == PB_MAGIC, pb[1], pb[2], pb[3], pb[4], pb[5], pb[6], pb[7] >> 16, pb[7] & 0xffff, pb[8]))
@@ -389,16 +506,16 @@ def main():
             die("Look is not Off: set MENU > Look > Off first (that restores the camera's gamma, matrix and writers)")
         if kids is None:
             kids = int(open(os.path.join(HERE, ".mm_page_kids")).read().split()[0], 16) + lay["vu"]
-    regs = regions(lay, code, sym, page, kids, cnt, entries, pf, pf_live)
+    regs = regions(lay, code, sym, page, kids, cnt, entries, pf, pf_live, app_pages)
     if cmd == "layout":
         for n, a, o, new, b in regs: print("  %-10s %08x %4d B" % (n, a, len(o)))
         return
-    files = []
-    for n, a, o, new, b in regs: files += [("o_" + n, o), ("n_" + n, new)]
-    push_blobs(g, files, tmp)
+    o_blob, o_offs = pack_blob(regs, 2)
+    n_blob, n_offs = pack_blob(regs, 3)
+    push_blobs(g, [("o_all.bin", o_blob), ("n_all.bin", n_blob)], tmp)
     if cmd == "install":
         open(os.path.join(HERE, ".mm_page_kids"), "w").write("%#x %d\n" % (kids - lay["vu"], cnt))
-    out = script(g, gen(lay, regs, cmd), tmp, cmd + ".sh")
+    out = script(g, gen(lay, regs, cmd, o_offs, n_offs), tmp, cmd + ".sh")
     if "MM-OK" not in out: sys.exit(1)
 
 

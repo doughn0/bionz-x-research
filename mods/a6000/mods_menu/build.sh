@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the Mods-menu payload as a flat binary linked for one boot.
-#   build.sh OUTDIR CAVE STATE VU2_BASE WS_SLOT LOOK_DATA TABLES PB_STATE      (hex)
+#   build.sh OUTDIR CAVE STATE VU2_BASE WS_SLOT LOOK_DATA TABLES PB_STATE   (hex)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 OUT=$1 CAVE=$2 STATE=$3 VU=$4 WS=$5 LOOK=$6 TABLES=$7 PB=$8

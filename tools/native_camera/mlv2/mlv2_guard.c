@@ -47,6 +47,36 @@
 #define RECT_TBL2_SLOT6_FW200 0x1374948cu
 #define REF_VIEW_BASE         0x12f46000u
 #define REF_TESTCMD_BASE      0x05d74000u
+#elif defined(MLV2_TARGET_ILCE6000)
+/* ILCE-6000 (CXD90014) firmware 3.21 -- PLACEHOLDER, not yet reverse-engineered (see mlv2.h's
+ * MLV2_TARGET_ILCE6000 block). This target bypasses the a6400-family shared inner chain below
+ * (like ILCE6400A does) because its shim-cave host library and viewUnified2.so base are its own,
+ * not shared with the CXD90045 bodies. HOOK_SET_ROOT/REFRESH/OPEN_ITEM and the RECT_TBL tab-icon
+ * slots below are specific to the dedicated-tab UI model and are NOT what a6000 needs: see
+ * docs/a6000/MOD_LOADER_PAGE_DESIGN.md for the actual install surface (one CmnViewProcessDataMgr
+ * vtable hook + dynamic ProcId allocation + page kids-array growth, generalizing
+ * mods/a6000/mods_menu's mm_install.py). These HOOK_*/RECT_TBL_* constants should likely be
+ * replaced wholesale by that design's own constants, not filled in with real tab addresses. Every
+ * value below is a zero placeholder; the #error further down refuses a normal build until a real
+ * core variant implementing that design exists. */
+/* SHIM_ADDR is a non-zero sentinel (not 0u) only so the stock -Werror build doesn't flag the
+ * existing "h[i] < SHIM_ADDR" unsigned comparison as always-false; it is still a placeholder. */
+#define SHIM_ADDR             0xffffffffu
+#define SHIM_CAP              2048u
+#define HOOK_SET_ROOT         0u
+#define HOOK_REFRESH          0u
+#define HOOK_OPEN_ITEM        0u
+#define RECT_TBL1_SLOT6       0u
+#define RECT_TBL2_SLOT6       0u
+#define RECT_TBL1_SLOT6_FW200 0u
+#define RECT_TBL2_SLOT6_FW200 0u
+#define REF_VIEW_BASE         0u
+#define REF_TESTCMD_BASE      0u
+#ifndef MLV2_ALLOW_UNVERIFIED_TARGET
+#error "MLV2_TARGET_ILCE6000 is an unverified placeholder in mlv2_guard.c: hook addresses and the " \
+       "tab-vs-page UI model are not yet determined. Define MLV2_ALLOW_UNVERIFIED_TARGET only in " \
+       "a test harness that never installs against a real device or emulator."
+#endif
 #else
 #define SHIM_ADDR             0x05662800u
 #define SHIM_CAP              2048u
@@ -93,7 +123,26 @@
 #endif
 #define MAX_RELOCS            256u
 
-#ifdef MLV2_TARGET_ILCE7M3
+/* Shim cave host library: every existing target uses libtestcmd.so's free RX tail. a6000's known
+ * free cave is in libptp.so instead (mods/a6000/mods_menu/README.md: 2804 of 3328 B free) --
+ * confirm libtestcmd.so doesn't also have room before relying on this. */
+#ifndef MLV2_CAVE_LIB
+#ifdef MLV2_TARGET_ILCE6000
+#define MLV2_CAVE_LIB "libptp.so"
+#else
+#define MLV2_CAVE_LIB "libtestcmd.so"
+#endif
+#endif
+
+#ifdef MLV2_TARGET_ILCE6000
+/* PLACEHOLDER: real stock bytes not yet captured (Phase 0 of the port plan). Left all-zero
+ * rather than reusing another target's bytes so a stray MLV2_ALLOW_UNVERIFIED_TARGET build
+ * reliably reports "unknown" state instead of a false "stock" match. */
+static const unsigned char orig_set_root[16] = {0};
+static const unsigned char orig_refresh[16] = {0};
+static const unsigned char orig_open_item[12] = {0};
+#define SET_ROOT_PAD 0u
+#elif defined(MLV2_TARGET_ILCE7M3)
 /* 4.04: root at menu + 0x181ac; refresh frame 0x5c/0x10; openLevel2Popup prologue. */
 static const unsigned char orig_set_root[16] = {
     0x04, 0x46, 0x00, 0xaf, 0x51, 0xb1, 0x00, 0xf5, 0xc0, 0x33, 0x03, 0xf5, 0xd6, 0x73, 0x19, 0x60};
@@ -320,7 +369,7 @@ static int find_target(void) {
     FILE *f = fopen(proc_path("comm"), "r");
     int is_im = f && fgets(comm, sizeof(comm), f) && !strcmp(comm, "im.elf\n");
     if (f) fclose(f);
-    uint32_t vb = lib_base("viewUnified2.so"), tb = lib_base("libtestcmd.so");
+    uint32_t vb = lib_base("viewUnified2.so"), tb = lib_base(MLV2_CAVE_LIB);
     if (!is_im || !vb || !tb) return -1;
     view_bias = vb - REF_VIEW_BASE;
     testcmd_bias = tb - REF_TESTCMD_BASE;
@@ -328,7 +377,7 @@ static int find_target(void) {
 }
 
 static int maps_ok(void) {
-    return mapped(SHIM_AT, SHIM_CAP, "/libtestcmd.so", "x") &&
+    return mapped(SHIM_AT, SHIM_CAP, "/" MLV2_CAVE_LIB, "x") &&
            mapped(V(HOOK_SET_ROOT), V(HOOK_OPEN_ITEM) + 16 - V(HOOK_SET_ROOT), "/viewUnified2.so", "x") &&
            mapped(V(RECT_TBL1_SLOT6), V(RECT_TBL2_SLOT6_FW200) + 8 - V(RECT_TBL1_SLOT6), "/viewUnified2.so", "");
 }

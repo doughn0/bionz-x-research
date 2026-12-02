@@ -53,6 +53,42 @@
 #define MLV2_ROW_LABEL        0x7a8u    /* item name GEN_Label (0x7c8) */
 #define MLV2_ROW_VALUE        0xb18u    /* value GEN_Label (0xb60) */
 #define MLV2_MENU_TABBAR_ICON 0x960u    /* GEN_Icon before tab box 0 (0x97c) */
+#elif defined(MLV2_TARGET_ILCE6000)
+/* ILCE-6000 (CXD90014) firmware 3.21 -- PLACEHOLDER, not yet reverse-engineered.
+ * Confirmed present on this firmware (RTTI strings in viewUnified2.so): the same
+ * ux::wgtsys::Widget, the PAS_Menu family (incl. PAS_MenuListTab), and CmnViewProcessDataMgr/CautionConfig
+ * classes a6400 uses, plus libtestcmd.so and libptp.so as candidate shim-cave hosts. See
+ * mods/a6000/mods_menu/README.md for known a6000 addresses from a *different*, already-working
+ * hook scheme (CmnViewSettingNode rows appended to Setup page 6, not a dedicated tab).
+ * This target does NOT reuse the tab-based hook model below (HOOK_SET_ROOT / HOOK_REFRESH /
+ * HOOK_OPEN_ITEM + the RECT_TBL tab-icon swap in mlv2_guard.c, both coupled to a dedicated Mods
+ * tab existing) -- see docs/a6000/MOD_LOADER_PAGE_DESIGN.md, which generalizes
+ * mods/a6000/mods_menu's already-working Setup-page-6 row-injection mechanism (one shared
+ * CmnViewProcessDataMgr vtable hook + dynamic ProcId allocation + page kids-array growth)
+ * instead. The constants/struct layout in this header are not yet wired to that design; every
+ * value below is a zero placeholder, and the #error further down refuses a normal build until a
+ * real core variant implementing that design exists. */
+#define MLV2_REF_VIEW_BASE    0u
+#define MLV2_REF_TESTCMD_BASE 0u
+#define MLV2_SET_TEXT_OFF     0u
+#define MLV2_SET_MODE_OFF     0u
+#define MLV2_V1_ANCHOR        0u   /* a6000 has no v1 loader; unused until a real anchor exists */
+#define MLV2_REF_SHIM_ADDR    0u
+#define MLV2_MENU_TAB         0u
+#define MLV2_MENU_PAGE        0u
+#define MLV2_MENU_ROW         0u
+#define MLV2_MENU_TITLE       0u
+#define MLV2_MENU_ROWS        0u
+#define MLV2_MENU_ROW_STRIDE  0u
+#define MLV2_ROW_LABEL        0u
+#define MLV2_ROW_VALUE        0u
+#define MLV2_MENU_TABBAR_ICON 0u
+#ifndef MLV2_ALLOW_UNVERIFIED_TARGET
+#error "MLV2_TARGET_ILCE6000 is an unverified placeholder: hook offsets and the tab-vs-page UI " \
+       "model are not yet determined (see the a6000 port plan). Define " \
+       "MLV2_ALLOW_UNVERIFIED_TARGET only in a test harness that never installs against a real " \
+       "device or emulator."
+#endif
 #else
 #define MLV2_REF_VIEW_BASE    0x155e6000u
 #define MLV2_REF_TESTCMD_BASE 0x05660000u
@@ -78,7 +114,7 @@
 #define MLV2_MENU_TABBAR_ICON 0x97cu
 #endif
 /* Targets without a callable menu refresh redraw the Mods rows themselves. */
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C)
+#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_ILCE6000)
 #define MLV2_NO_MENU_REFRESH  1
 #endif
 #define MLV2_SET_TEXT         (MLV2_VIEW_BASE + MLV2_SET_TEXT_OFF + 1u)
@@ -95,13 +131,20 @@
 #endif
 #define MLV2_SHIM_CAP         2048u
 #define MLV2_SHIM_SLOT        MLV2_SHIM_ADDR  /* first word of the shim: ShimState pointer */
-#define MLV2_CORE_PATH        "/tmp_bt/mlv2/core.bin"
-#define MLV2_SD_MANAGED       "/tmp_bt/mlv2/sd-managed"
-#define MLV2_SD_DISABLED      "/tmp_bt/mlv2/sd-disabled"
-#define MLV2_SD_STOPPED       "/tmp_bt/mlv2/sd-stopped"
+/* a6400-family writable+executable RAM tmpfs is /tmp_bt; a6000's equivalent is /android (per
+ * tools/a6kshell.py: tmpfs, executable, cleared at power-off). */
+#ifdef MLV2_TARGET_ILCE6000
+#define MLV2_RAM_DIR          "/android/a6k/mlv2"
+#else
+#define MLV2_RAM_DIR          "/tmp_bt/mlv2"
+#endif
+#define MLV2_CORE_PATH        MLV2_RAM_DIR "/core.bin"
+#define MLV2_SD_MANAGED       MLV2_RAM_DIR "/sd-managed"
+#define MLV2_SD_DISABLED      MLV2_RAM_DIR "/sd-disabled"
+#define MLV2_SD_STOPPED       MLV2_RAM_DIR "/sd-stopped"
 /* Reload request: one mod file name (no directory). The core consumes it on the UI thread. */
-#define MLV2_RELOAD_REQ       "/tmp_bt/mlv2/reload"
-#define MLV2_RELOAD_RESULT    "/tmp_bt/mlv2/reload.result"
+#define MLV2_RELOAD_REQ       MLV2_RAM_DIR "/reload"
+#define MLV2_RELOAD_RESULT    MLV2_RAM_DIR "/reload.result"
 
 /* ---- Core image file ---- */
 #define MLV2_CORE_MAGIC       0x52434c4du   /* "MLCR" */

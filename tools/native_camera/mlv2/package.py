@@ -16,10 +16,14 @@ CORE_MAGIC, CORE_VERSION, CORE_MAX = 0x52434C4D, 2, 64 * 1024
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("out", type=Path)
-parser.add_argument("--target", choices=("ilce_6400", "ilce_6400a", "a6100", "ilce_6100", "a7c", "ilce_7c", "ilce_7m3"), default="ilce_6400")
+parser.add_argument("--target", choices=("ilce_6400", "ilce_6400a", "a6100", "ilce_6100", "a7c", "ilce_7c", "ilce_7m3", "a6000"), default="ilce_6400")
 args = parser.parse_args()
 out = args.out
-SHIM_ADDR = 0x05D76800 if args.target == "ilce_6400a" else 0x05662800
+# a6000 is an unverified placeholder (see tools/native_camera/mlv2/mlv2.h): build_wsl.sh's --target
+# a6000 fails at the shim.c/core.c compile step's #error before this script ever runs, so 0x0 here
+# is never actually used -- it exists only so this script doesn't additionally reject the target
+# string if that gate is ever bypassed for test purposes.
+SHIM_ADDR = 0x05D76800 if args.target == "ilce_6400a" else 0x0 if args.target == "a6000" else 0x05662800
 shim_addr, shim, ssyms = extract_elf_text((out / "shim.elf").read_bytes(), expected_code_addr=SHIM_ADDR)
 if len(shim) > SHIM_CAP or shim[:4] != b"\0\0\0\0":
     raise SystemExit("shim too large or slot word not zero")
